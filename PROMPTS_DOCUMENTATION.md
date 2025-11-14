@@ -1019,3 +1019,224 @@ REMEMBER:
 
 ---
 
+## 6. Tool Call Engine Prompts
+
+**Location:** `multimodal/tarko/agent/src/tool-call-engine/PromptEngineeringToolCallEngine.ts`
+
+### 6.1 Prompt Engineering Tool Call Prompt
+
+**Purpose:** Enables tool calling for LLM models that don't natively support tool/function calling. Injects tool definitions and calling instructions directly into the system prompt.
+
+**Usage:** Used by `PromptEngineeringToolCallEngine` to add tool-calling capabilities via prompt engineering
+
+**Key Features:**
+- XML-based tool call format with `<tool_call>` tags
+- JSON parameter format matching tool schemas
+- Clear separation between tool calls and conversational responses
+- Stop sequences to halt generation after tool call
+- Streaming support with state machine parsing
+
+**Prompt Format:**
+
+```typescript
+${instructions}
+
+<tool_instruction>
+  1. You have access to the following tools:
+
+  <available_tools>
+  ## tool_name
+
+  Description: tool description
+
+  Parameters JSON Schema:
+  ```json
+  {schema}
+  ```
+
+  [... more tools ...]
+  </available_tools>
+
+  2. To use a tool, your response MUST use the following format, you need to ensure that it is a valid JSON string matches the Parameters JSON Schema:
+
+  <tool_call>
+  {
+    "name": "tool_name",
+    "parameters": {
+      "param1": "value1",
+      "param2": "value2"
+    }
+  }
+  </tool_call>
+
+  3. If you want to provide a final answer without using tools, respond in a conversational manner WITHOUT using the tool_call format.
+
+  4. WARNING:
+    4.1. You can always ONLY call tools mentioned in <available_tools>
+    4.2. After outputting </tool_call>, you MUST STOP immediately and wait for the tool result in the next agent loop. DO NOT generate any additional text.
+    4.3. When you receive tool results, they will be provided in a user message. Use these results to continue your reasoning or provide a final answer.
+</tool_instruction>
+```
+
+**Stop Sequences:**
+- `</tool_call>`
+- `</tool_call>\n\n`
+
+**Streaming Parser:**
+The engine uses a state machine to parse streaming chunks:
+- `normal` - Processing regular content
+- `possible_tag_start` - Detected '<' character
+- `collecting_tool_call` - Inside tool_call tags
+- `possible_tag_end` - Detected closing tag
+
+This ensures proper handling of tool calls split across multiple chunks.
+
+---
+
+## 7. Action Builder Prompts
+
+**Location:** `packages/agent-infra/browser-use/src/agent/actions/builder.ts`
+
+### 7.1 Browser Action Descriptions
+
+**Purpose:** Inline descriptions for each browser action, used in the Navigator agent's system prompt to explain available actions.
+
+**Actions:**
+- `done` - Complete task with final report to user
+- `search_google` - Search query in Google
+- `go_to_url` - Navigate to specific URL
+- `go_back` - Navigate back in history
+- `click_element` - Click interactive element by index
+- `input_text` - Fill input field by index
+- `switch_tab` - Switch to different browser tab
+- `open_tab` - Open new tab with URL
+- `extract_content` - Extract page content with LLM (returns structured data with title, markdown_content, error)
+- `cache_content` - Cache current findings for later use in final answer
+- `scroll_down` / `scroll_up` - Scroll page vertically
+- `send_keys` - Send keyboard input (for special keys)
+- `scroll_to_text` - Scroll until specific text is visible
+
+Each action has:
+- Name
+- Description explaining what it does
+- Parameter schema defining required/optional parameters
+- Return type (for extract_content)
+
+---
+
+## 8. Utility and Example Prompts
+
+### 8.1 SDK Constants
+
+**Location:** `packages/ui-tars/sdk/src/constants.ts`
+
+Contains default prompts and templates:
+- `SYSTEM_PROMPT` - Default Chinese GUI agent prompt
+- `SYSTEM_PROMPT_TEMPLATE` - Template with `{action_space}` placeholder
+- `DEFAULT_ACTION_SPACES` - Standard action definitions
+
+### 8.2 Example Configuration Prompts
+
+**Location:** `multimodal/gui-agent/agent-sdk/examples/configs/`
+
+Demonstration prompts showing:
+- `SYSTEM_PROMPT_1` / `SYSTEM_PROMPT_2` / `SYSTEM_PROMPT_3` - Various template styles
+- `systemPromptTemplate1` / `systemPromptTemplate2` - Action-to-string conversion templates
+- Different coordinate formats (mobile swipe vs desktop drag)
+
+### 8.3 Planner Agent Example
+
+**Location:** `multimodal/tarko/agent/examples/planner/basic.ts`
+
+Custom instructions for Plan-and-Solve methodology:
+
+```typescript
+You are a methodical agent that follows a plan-and-solve approach:
+1. Create a plan with key steps
+2. Update the plan as you learn
+3. Mark steps as completed
+4. Call final_answer tool when complete
+
+CONSTRAINTS:
+- At most 3 key steps
+- Focus on information gathering
+- Do NOT include report creation as a step
+```
+
+### 8.4 Hook-Based Prompt Modification
+
+**Location:** `multimodal/tarko/agent/examples/hooks/inject-system-prompt.ts`
+
+Example showing dynamic prompt modification:
+
+```typescript
+onPrepareRequest(context) {
+  return {
+    systemPrompt: `IMPORTANT: iteration ${iteration}.\n${systemPrompt}\nUser name: ULIVZ.`
+  };
+}
+```
+
+Demonstrates injecting:
+- Iteration counters
+- User context
+- Additional instructions
+
+### 8.5 System Prompt Processor
+
+**Location:** `multimodal/gui-agent/shared/src/utils/systemPromptProcessor.ts`
+
+Utilities for prompt template processing:
+- `assembleSystemPrompt(template, supportedActions)` - Replaces `{action_space}` placeholder
+- `isSystemPromptTemplate(systemPrompt)` - Type guard for templates
+- Custom placeholder support beyond action spaces
+
+### 8.6 Browser Tool Descriptions
+
+**Location:** `multimodal/agent-tars/core/src/environments/local/browser/tools/`
+
+Tool descriptions for browser navigation:
+- `browser_navigate` - Navigate to URL
+- `browser_go_back` - Go back or close tab if no history
+- `browser_go_forward` - Go forward to next page
+- `browser_refresh` - Refresh current page
+
+Each tool has JSON schema with descriptions for LLM tool calling.
+
+---
+
+## Summary
+
+This application uses a rich variety of AI prompts organized into several categories:
+
+**By Agent Type:**
+1. **GUI Agents** - Desktop/browser automation with screenshots and coordinates
+2. **Agent TARS** - Multimodal research and development agent
+3. **Omni-TARS** - Multi-modal task system combining MCP, code, and GUI
+4. **Browser-Use** - Structured web automation with Navigator/Validator/Planner
+
+**By Purpose:**
+- **System Prompts** - Define agent role and capabilities
+- **Action Space Prompts** - Specify available actions and syntax
+- **Tool Instructions** - Explain how to call tools/functions
+- **Validation Prompts** - Verify task completion
+- **Planning Prompts** - Break down complex tasks
+- **Thinking Prompts** - Structure reasoning process
+
+**Key Patterns:**
+- XML/HTML-style tags for structure (`<think>`, `<tool_call>`, `<point>`)
+- JSON response formats for structured output
+- Bilingual support (Chinese/English)
+- Model-specific optimizations (Doubao, Claude, OpenAI)
+- Modular composition with templates and placeholders
+- Dynamic prompt generation based on context
+- Clear output format specifications
+- Extensive examples and rules
+
+**Coordinate Formats:**
+- Box-based: `<|box_start|>(x,y)<|box_end|>`
+- Point-based: `<point>x y</point>`
+- Array-based: `[x1, y1, x2, y2]`
+
+All prompts are designed to enable AI agents to interact with computers, browsers, and applications through vision, DOM, and action APIs while maintaining clear reasoning and state tracking.
+
