@@ -672,3 +672,441 @@ Use Case:
 
 ---
 
+## 3. Omni-TARS Composable Pipeline
+
+**Location:** `multimodal/omni-tars/core/src/ComposableAgent.ts`
+
+### 3.1 Overview
+
+Omni-TARS implements a plugin-based composable architecture that combines three execution environments: Code (bash/files/Jupyter), MCP (search/link reading), and GUI (computer control). The agent dynamically switches between environments based on task needs.
+
+### 3.2 Architecture
+
+```
+┌──────────────────────────────────────────────────────────┐
+│                 COMPOSABLE AGENT                          │
+│                                                           │
+│  ┌─────────────────────────────────────────────────┐    │
+│  │  Agent Composer                                  │    │
+│  │  ├─ Plugin Registry                              │    │
+│  │  ├─ Tool Aggregation                             │    │
+│  │  └─ ToolCallEngine Selection                     │    │
+│  └─────────────────────────────────────────────────┘    │
+│                       ↕                                   │
+│  ┌────────────┐  ┌────────────┐  ┌────────────┐        │
+│  │ Code Plugin │  │ MCP Plugin │  │ GUI Plugin │        │
+│  ├────────────┤  ├────────────┤  ├────────────┤        │
+│  │ execute_   │  │ Search     │  │ click      │        │
+│  │  bash      │  │ LinkReader │  │ type       │        │
+│  │ str_       │  │ Custom MCP │  │ scroll     │        │
+│  │  replace_  │  │  servers   │  │ drag       │        │
+│  │  editor    │  │            │  │ hotkey     │        │
+│  │ JupyterCI  │  │            │  │            │        │
+│  └────────────┘  └────────────┘  └────────────┘        │
+│       ↕                ↕                ↕                │
+│  ┌──────────────────────────────────────────────┐       │
+│  │   ComposableToolCallEngine                   │       │
+│  │   ├─ CodeToolCallEngineProvider (priority:50)│       │
+│  │   ├─ McpToolCallEngineProvider (priority:60) │       │
+│  │   └─ GuiToolCallEngineProvider (priority:70) │       │
+│  └──────────────────────────────────────────────┘       │
+└──────────────────────────────────────────────────────────┘
+```
+
+### 3.3 Pipeline Flow
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  INITIALIZATION (Mode Selection)                        │
+│                                                          │
+│  Mode: 'omni' | 'gui' | 'game'                         │
+│    ↓                                                     │
+│  createSystemPromptGroup(mode)                          │
+│    ├─ PROMPT1: Thinking tags setup                     │
+│    ├─ PROMPT2: Task description (mode-specific)        │
+│    └─ PROMPT3: Function definitions (mode-specific)    │
+│         ├─ omni: MCP + Code + GUI functions           │
+│         ├─ gui: GUI functions only                     │
+│         └─ game: GUI + thinking modes                  │
+└─────────────────────────────────────────────────────────┘
+         ↓
+┌─────────────────────────────────────────────────────────┐
+│  EXAMPLE: Multi-Environment Task                        │
+│  Task: "Write Python script to analyze stock data,     │
+│         then search for company news"                   │
+│                                                          │
+│  ╔═══════════════════════════════════════════════════╗ │
+│  ║  ITERATION 1: Create Python Script (Code Env)     ║ │
+│  ╚═══════════════════════════════════════════════════╝ │
+│                                                          │
+│  LLM Response:                                          │
+│    <thinkt> I need to create a Python script </thinkt> │
+│    <code_env>                                           │
+│    <function=str_replace_editor>                        │
+│    <parameter=command>create</parameter>                │
+│    <parameter=path>/workspace/analyze.py</parameter>   │
+│    <parameter=file_text>                                │
+│    import pandas as pd                                  │
+│    # Stock analysis code...                             │
+│    </parameter>                                         │
+│    </function>                                          │
+│    </code_env>                                          │
+│                                                          │
+│  Tool Call Engine Selection:                            │
+│    → CodeToolCallEngineProvider.canHandle() = true      │
+│    → Uses CodeToolCallEngine                            │
+│    → Parses <function=...> format                       │
+│                                                          │
+│  Tool Execution:                                        │
+│    → str_replace_editor creates file                    │
+│    → Result: "File created successfully"               │
+│                                                          │
+│  ╔═══════════════════════════════════════════════════╗ │
+│  ║  ITERATION 2: Run Script (Code Env)                ║ │
+│  ╚═══════════════════════════════════════════════════╝ │
+│                                                          │
+│  LLM Response:                                          │
+│    <thinkt> Now execute the script </thinkt>           │
+│    <code_env>                                           │
+│    <function=execute_bash>                              │
+│    <parameter=command>python3 /workspace/analyze.py</parameter>│
+│    </function>                                          │
+│    </code_env>                                          │
+│                                                          │
+│  Tool Execution:                                        │
+│    → Bash executes Python script                        │
+│    → Result: Stock analysis output                      │
+│                                                          │
+│  ╔═══════════════════════════════════════════════════╗ │
+│  ║  ITERATION 3: Search News (MCP Env)                ║ │
+│  ╚═══════════════════════════════════════════════════╝ │
+│                                                          │
+│  LLM Response:                                          │
+│    <thinkt> Search for company news </thinkt>          │
+│    <mcp_env>                                            │
+│    <|FunctionCallBegin|>[{                              │
+│      "name": "Search",                                  │
+│      "parameters": {"query": "Tesla stock news 2025"}  │
+│    }]<|FunctionCallEnd|>                                │
+│    </mcp_env>                                           │
+│                                                          │
+│  Tool Call Engine Selection:                            │
+│    → McpToolCallEngineProvider.canHandle() = true       │
+│    → Uses McpToolCallEngine                             │
+│    → Parses <|FunctionCallBegin|> format                │
+│                                                          │
+│  Tool Execution:                                        │
+│    → Search returns news articles                       │
+│                                                          │
+│  ╔═══════════════════════════════════════════════════╗ │
+│  ║  ITERATION 4: Final Answer                         ║ │
+│  ╚═══════════════════════════════════════════════════╝ │
+│                                                          │
+│  LLM Response:                                          │
+│    <answer>                                             │
+│    Stock analysis complete. Key findings:               │
+│    - Stock shows upward trend...                        │
+│    Recent news indicates...                             │
+│    </answer>                                            │
+│                                                          │
+│  Loop Terminates: <answer> tag detected                │
+└─────────────────────────────────────────────────────────┘
+```
+
+### 3.4 Key Features
+
+**Plugin System:**
+- Each plugin provides tools, prompts, and tool call engine
+- Plugins can be enabled/disabled independently
+- Composable architecture for custom agent creation
+
+**Multi-Format Tool Calling:**
+- Code: `<function=name><parameter=key>value</parameter></function>`
+- MCP: `<|FunctionCallBegin|>[{...}]<|FunctionCallEnd|>`
+- GUI: `Action: click(point='<point>x y</point>')`
+
+**Dynamic Engine Selection:**
+- ComposableToolCallEngine routes to correct engine
+- Priority-based selection (GUI:70 > MCP:60 > Code:50)
+- Automatic format detection
+
+**Thinking Modes (Game Mode):**
+- Unrestricted: Unlimited thinking tokens
+- Efficient: Concise reasoning
+- No think: Direct response
+- Budgeted: Token-limited thinking
+
+---
+
+## 4. GUI Agent Pipeline
+
+**Location:** `multimodal/gui-agent/agent-sdk/src/GUIAgent.ts`
+
+### 4.1 Overview
+
+Standalone GUI agent for pure desktop/browser/mobile automation. Operates with vision-based control and screenshot feedback loop.
+
+### 4.2 Pipeline Flow
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  INITIALIZATION                                          │
+│  ├─ Operator Setup (Browser/Computer/Mobile)            │
+│  ├─ System Prompt (Thought/Action format)               │
+│  └─ GUIAgentToolCallEngine                              │
+└─────────────────────────────────────────────────────────┘
+         ↓
+┌─────────────────────────────────────────────────────────┐
+│  ITERATION LOOP                                          │
+│                                                          │
+│  1. LLM Request                                          │
+│     Messages: [system, user, screenshots...]            │
+│                                                          │
+│  2. LLM Response                                         │
+│     Format:                                              │
+│       Thought: <reasoning about current state>          │
+│       Action: click(point='<point>100 200</point>')     │
+│                                                          │
+│  3. Action Parsing                                       │
+│     ├─ DefaultActionParser.parsePrediction()            │
+│     ├─ Extract: { type: 'click', inputs: {x,y} }        │
+│     └─ Convert to GUI_ADAPTED_TOOL call                 │
+│                                                          │
+│  4. Tool Execution                                       │
+│     ├─ Normalize coordinates (if needed)                │
+│     ├─ Operator.doExecute(action)                       │
+│     │  └─ Browser: page.mouse.click(x, y)               │
+│     │  └─ Computer: nutjs.mouse.click()                 │
+│     └─ Wait for UI settle                               │
+│                                                          │
+│  5. Screenshot Capture (onAfterToolCall)                │
+│     ├─ operator.doScreenshot()                          │
+│     ├─ Convert to base64                                │
+│     └─ Add environment_input event                      │
+│                                                          │
+│  6. Loop continues with new screenshot in context       │
+└─────────────────────────────────────────────────────────┘
+```
+
+### 4.3 Key Characteristics
+
+- **Pure Vision-Based:** No DOM access, only screenshots
+- **Coordinate Normalization:** Supports different screen resolutions
+- **Multiple Operators:** Browser (Puppeteer), Computer (NutJS), Mobile
+- **Simple Format:** Thought/Action pairs instead of complex tool calls
+
+---
+
+## 5. Browser-Use Multi-Agent Pipeline
+
+**Location:** `packages/agent-infra/browser-use/src/agent/`
+
+### 5.1 Overview
+
+Sophisticated browser automation with three coordinating agents: Navigator (execution), Validator (verification), and Planner (strategy).
+
+### 5.2 Pipeline Flow
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  AGENT COORDINATION                                      │
+│                                                          │
+│  ┌──────────┐      ┌──────────┐      ┌──────────┐     │
+│  │ Planner  │ ───> │Navigator │ ───> │Validator │     │
+│  │          │      │          │      │          │     │
+│  │ Strategy │      │ Execute  │      │ Verify   │     │
+│  │ Suggest  │      │ Actions  │      │ Complete │     │
+│  └──────────┘      └──────────┘      └──────────┘     │
+│       ↓                  ↓                  ↓           │
+│   next_steps         actions           is_valid        │
+└─────────────────────────────────────────────────────────┘
+         ↓
+┌─────────────────────────────────────────────────────────┐
+│  ITERATION EXAMPLE                                       │
+│                                                          │
+│  1. Planner Analysis                                     │
+│     Input: Current state + task + history               │
+│     Output: {                                            │
+│       observation: "On booking.com homepage",           │
+│       challenges: "Need to find search form",           │
+│       next_steps: "1. Click destination\n2. Enter LA"   │
+│       reasoning: "Start with destination input"          │
+│     }                                                    │
+│                                                          │
+│  2. Navigator Execution                                  │
+│     Input: Planner suggestions + current page           │
+│     Output: {                                            │
+│       current_state: {                                   │
+│         page_summary: "Booking.com search form visible" │
+│         memory: "0 of 1 searches complete",             │
+│         next_goal: "Click destination field"            │
+│       },                                                 │
+│       action: [                                          │
+│         { click_element: { index: 5 } }                 │
+│       ]                                                  │
+│     }                                                    │
+│                                                          │
+│  3. Validator Check                                      │
+│     Input: Task + current page + action results         │
+│     Output: {                                            │
+│       is_valid: false,  // not done yet                 │
+│       reason: "Destination entered but dates missing",   │
+│       answer: ""                                         │
+│     }                                                    │
+│                                                          │
+│  4. Loop continues until Validator returns is_valid=true│
+│                                                          │
+│  Final Validator Output: {                               │
+│    is_valid: true,                                       │
+│    reason: "Task completed",                             │
+│    answer: "✅ Found 3 hotels in LA: Ritz-Carlton..."  │
+│  }                                                       │
+└─────────────────────────────────────────────────────────┘
+```
+
+### 5.3 Key Features
+
+**Three-Agent System:**
+- **Planner:** High-level strategy, identifies challenges
+- **Navigator:** Low-level execution, JSON action sequences
+- **Validator:** Task completion verification, answer formatting
+
+**Sophisticated State Tracking:**
+- page_summary: New information
+- evaluation_previous_goal: Success/Failed/Unknown
+- memory: Progress tracking with counters
+- next_goal: Immediate objectives
+
+**Action Sequencing:**
+- Multiple actions per iteration
+- Sequence interrupted on page changes
+- Form filling optimization
+
+---
+
+## 6. Tool Call Engine Processing
+
+### 6.1 Overview
+
+Tool Call Engines handle the conversion between LLM output formats and executable tool calls. Different engines support different LLM capabilities.
+
+### 6.2 Engine Types
+
+**Native Tool Calls:**
+```
+LLM API supports: tools parameter
+Format: Standard OpenAI tool calling
+Processing: Direct parsing from response.tool_calls
+
+Example:
+{
+  "tool_calls": [{
+    "id": "call_123",
+    "type": "function",
+    "function": {
+      "name": "browser_navigate",
+      "arguments": "{\"url\":\"https://example.com\"}"
+    }
+  }]
+}
+```
+
+**Prompt Engineering:**
+```
+LLM API: Text-only models
+Format: XML tags in text
+Processing: State machine parser
+
+Example:
+<tool_call>
+{
+  "name": "browser_navigate",
+  "parameters": {"url": "https://example.com"}
+}
+</tool_call>
+
+Stop Sequences: ['</tool_call>']
+```
+
+**Structured Output (GUI Agent):**
+```
+Format: Thought/Action pairs
+Processing: Regex parsing
+
+Example:
+Thought: I need to click the button
+Action: click(point='<point>100 200</point>')
+
+Parser: Extracts action type and coordinates
+```
+
+### 6.3 Processing Pipeline
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  REQUEST PREPARATION                                     │
+│                                                          │
+│  1. prepareRequest()                                     │
+│     ├─ Native: Add tools array to request               │
+│     ├─ PE: Inject <tool_instruction> into system        │
+│     └─ Structured: Add output format instructions       │
+│                                                          │
+│  2. preparePrompt() [Prompt Engineering only]           │
+│     └─ Append tool definitions with JSON schemas        │
+└─────────────────────────────────────────────────────────┘
+         ↓
+┌─────────────────────────────────────────────────────────┐
+│  RESPONSE PROCESSING                                     │
+│                                                          │
+│  Streaming:                                              │
+│  ├─ initializeStreamProcessing()                        │
+│  ├─ For each chunk: processStreamChunk()                │
+│  │  ├─ Native: Parse delta tool calls                   │
+│  │  ├─ PE: State machine through <tool_call> tags       │
+│  │  └─ Structured: Buffer until complete                │
+│  └─ finalizeStreamProcessing()                          │
+│                                                          │
+│  Non-Streaming:                                          │
+│  └─ processNonStreamResponse()                          │
+│     ├─ Extract tool calls from response                  │
+│     └─ Parse arguments (JSON or structured)             │
+└─────────────────────────────────────────────────────────┘
+         ↓
+┌─────────────────────────────────────────────────────────┐
+│  TOOL CALL RESULT FORMATTING                             │
+│                                                          │
+│  buildHistoricalToolCallResultMessages()                │
+│  ├─ Native: { role: 'tool', content, tool_call_id }    │
+│  ├─ PE: { role: 'user', content: "Tool result..." }    │
+│  └─ Structured: Custom format per agent                 │
+└─────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Summary
+
+The UI-TARS application implements multiple agent architectures, each optimized for specific use cases:
+
+1. **Core Agent Loop** - Universal foundation for all agents
+2. **Agent TARS** - Multimodal browser automation with hybrid control
+3. **Omni-TARS** - Composable multi-environment execution
+4. **GUI Agent** - Pure vision-based UI automation
+5. **Browser-Use** - Multi-agent coordination for complex web tasks
+6. **Tool Call Engines** - Format adaptation layer
+
+All pipelines share common patterns:
+- Event stream-based data flow
+- Iterative LLM execution
+- Tool call → execution → feedback loops
+- Lifecycle hooks for customization
+- Context-aware message history
+- Multi-modal support (text + images)
+
+Key innovations:
+- Hybrid browser control (vision + DOM)
+- Plugin-based composition
+- Multi-agent coordination
+- Dynamic tool call engine selection
+- Sophisticated state tracking
+
